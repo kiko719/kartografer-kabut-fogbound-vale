@@ -1,0 +1,329 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>KARTOGRAFER KABUT — Chart the Fogbound Vale</title>
+<style>
+  html,body{margin:0;height:100%;overflow:hidden;background:#0d1420}
+  #game{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:none;cursor:crosshair}
+  #status{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+</style>
+</head>
+<body>
+<canvas id="game" aria-label="Kartografer Kabut: an open-world fog-charting game. Walk or sail the vale, survey seven landmarks, and deliver the finished map."></canvas>
+<p id="status" role="status" aria-live="polite"></p>
+<script>
+'use strict';
+/* KARTOGRAFER KABUT — Chart the Fogbound Vale.
+   You are the guild's last cartographer. A living fog swallowed the vale
+   and ate every map. Cross it on foot, by wind-cart and by sail-skiff,
+   survey its 7 landmarks to burn the fog off your chart, then bring the
+   finished map home to the guild tent. Static file, no network. */
+const cv=document.getElementById('game'),ctx=cv.getContext('2d');
+let W=0,H=0,DPR=1;
+function resize(){DPR=Math.min(2,devicePixelRatio||1);W=innerWidth;H=innerHeight;cv.width=W*DPR;cv.height=H*DPR;ctx.setTransform(DPR,0,0,DPR,0,0)}
+addEventListener('resize',resize);resize();
+const q=new URLSearchParams(location.search),SHOT=q.get('shot')||'';
+let seed=20261225;const rnd=()=>{seed=(seed*1664525+1013904223)>>>0;return seed/4294967296};
+const rr=(a,b)=>a+rnd()*(b-a),clamp=(v,a,b)=>v<a?a:v>b?b:v,dist=(x1,y1,x2,y2)=>Math.hypot(x2-x1,y2-y1);
+const WORLD={w:3600,h:2600};
+const LAKE={x:2350,y:1250,rx:620,ry:430};
+const LANDMARKS=[
+ {name:'Menara Lonceng Retak',en:'Cracked Bell Tower',x:620,y:520,icon:'🔔',kind:'tower'},
+ {name:'Jembatan Akar Tua',en:'Old Root Bridge',x:1400,y:820,icon:'🌉',kind:'bridge'},
+ {name:'Danau Cermin Hitam',en:'Black Mirror Lake',x:2350,y:1250,icon:'🌑',kind:'lake'},
+ {name:'Kincir Angin Bisu',en:'Silent Windmill',x:3050,y:620,icon:'🎡',kind:'mill'},
+ {name:'Reruntuhan Gerbang Sembilan',en:'Nine-Gate Ruins',x:700,y:2050,icon:'🏛️',kind:'ruins'},
+ {name:'Pohon Lentera Raksasa',en:'Giant Lantern Tree',x:1750,y:1950,icon:'🏮',kind:'tree'},
+ {name:'Mercusuar Tanpa Laut',en:'Lighthouse Without a Sea',x:3100,y:2050,icon:'🗼',kind:'lighthouse'},
+];
+const GUILD={x:1150,y:1300,name:'Guild Tent'};
+const VILLAGE={x:1050,y:1420};
+const inLake=(x,y)=>((x-LAKE.x)/LAKE.rx)**2+((y-LAKE.y)/LAKE.ry)**2<1;
+function biome(x,y){const wob=Math.sin(x*0.004+y*0.003)*90+Math.cos(y*0.005-x*0.002)*70;x+=wob;y+=wob*0.6;
+ if(inLake(x-wob,y-wob*0.6))return'water';
+ if(y<620&&x>2300)return'snow';
+ if(x>2500&&y>1650)return'desert';
+ if(x<1250&&y<1050)return'pine';
+ if(x<1300&&y>1650)return'ruinfield';
+ if(dist(x,y,VILLAGE.x,VILLAGE.y)<430)return'village';
+ return'meadow';
+}
+const BIOME_COL={water:'#1d5f7a',snow:'#dfe9f2',desert:'#e3c07f',pine:'#2e5d43',ruinfield:'#8a7a5c',village:'#7fae56',meadow:'#69a24f'};
+// seeded scenery
+const trees=[],rocks=[],flowers=[],houses=[],npcs=[],fireflies=[];
+for(let i=0;i<900;i++){const x=rr(60,WORLD.w-60),y=rr(60,WORLD.h-60),b=biome(x,y);
+ if(b!=='water'&&rnd()<(b==='pine'?0.92:b==='meadow'||b==='village'?0.4:0.12))trees.push({x,y,s:rr(0.7,1.5),pine:b==='pine'||b==='snow',hue:rr(-14,14)})}
+for(let i=0;i<260;i++){const x=rr(40,WORLD.w-40),y=rr(40,WORLD.h-40);if(!inLake(x,y))rocks.push({x,y,s:rr(0.5,1.6)})}
+for(let i=0;i<700;i++){const x=rr(40,WORLD.w-40),y=rr(40,WORLD.h-40),b=biome(x,y);
+ if(b==='meadow'||b==='village')flowers.push({x,y,c:['#ffd166','#ef476f','#f8f7ff','#c77dff'][i%4]})}
+for(let i=0;i<16;i++){const a=i/16*Math.PI*2;houses.push({x:VILLAGE.x+Math.cos(a)*rr(120,340),y:VILLAGE.y+Math.sin(a)*rr(90,240),s:rr(0.8,1.25),roof:['#b5523c','#8c5a2b','#5b7a8c','#a03d5c'][i%4]})}
+const NPC_LINES=['The fog ate my fence again.','Survey the bell tower first!','Sail the black lake, mind the mist.','Your chart glows where you have walked.','The wind-cart is faster than my mule.'];
+for(let i=0;i<9;i++)npcs.push({x:VILLAGE.x+rr(-320,320),y:VILLAGE.y+rr(-220,220),a:rr(0,6.28),t:rr(0,9),line:NPC_LINES[i%5],col:['#e07a5f','#81b29a','#f2cc8f','#9d8df1'][i%4]});
+for(let i=0;i<90;i++)fireflies.push({x:rr(0,WORLD.w),y:rr(0,WORLD.h),p:rr(0,6.28)});
+// fog-of-war chart grid
+const CELL=90,GW=Math.ceil(WORLD.w/CELL),GH=Math.ceil(WORLD.h/CELL);
+const explored=new Uint8Array(GW*GH);
+function reveal(x,y,r){const x0=Math.max(0,((x-r)/CELL)|0),x1=Math.min(GW-1,((x+r)/CELL)|0),y0=Math.max(0,((y-r)/CELL)|0),y1=Math.min(GH-1,((y+r)/CELL)|0);
+ for(let gy=y0;gy<=y1;gy++)for(let gx=x0;gx<=x1;gx++)if(dist(gx*CELL+45,gy*CELL+45,x,y)<r)explored[gy*GW+gx]=1}
+const exploredPct=()=>{let n=0;for(const v of explored)n+=v;return Math.round(n/explored.length*100)};
+const player={x:GUILD.x+90,y:GUILD.y+70,vx:0,vy:0,dir:1,walk:0,mode:'foot'};
+const cart={x:GUILD.x+210,y:GUILD.y+130,a:0},boat={x:LAKE.x-LAKE.rx+90,y:LAKE.y,a:0};
+let charted=new Set(),surveying=null,surveyP=0,won=false,startT=performance.now(),elapsed=0,msg='',msgT=0,routeTarget=null,clickMove=null,mapOpen=false;
+const keys={};
+addEventListener('keydown',e=>{keys[e.key.toLowerCase()]=true;if(e.key.toLowerCase()==='m')mapOpen=!mapOpen;if(['arrowup','arrowdown',' '].includes(e.key.toLowerCase()))e.preventDefault()});
+addEventListener('keyup',e=>keys[e.key.toLowerCase()]=false);
+let cam={x:player.x,y:player.y};
+cv.addEventListener('pointerdown',e=>{
+ const wx=cam.x-W/2+e.clientX,wy=cam.y-H/2+e.clientY;
+ const lm=LANDMARKS.find(l=>dist(wx,wy,l.x,l.y)<90);
+ if(lm){routeTarget=lm;say('Route inked → '+lm.name)}else clickMove={x:wx,y:wy};
+});
+function say(s){msg=s;msgT=4;document.getElementById('status').textContent=s}
+function nearestLandmark(){let best=null,bd=1e9;for(const l of LANDMARKS){if(charted.has(l.name))continue;const d=dist(player.x,player.y,l.x,l.y);if(d<bd){bd=d;best=l}}return best}
+function update(dt){
+ elapsed=(performance.now()-startT)/1000;msgT-=dt;
+ let ax=0,ay=0;
+ if(keys['a']||keys['arrowleft'])ax-=1;if(keys['d']||keys['arrowright'])ax+=1;
+ if(keys['w']||keys['arrowup'])ay-=1;if(keys['s']||keys['arrowdown'])ay+=1;
+ if(ax||ay)clickMove=null;
+ if(clickMove){const d=dist(player.x,player.y,clickMove.x,clickMove.y);if(d<14)clickMove=null;else{ax=(clickMove.x-player.x)/d;ay=(clickMove.y-player.y)/d}}
+ const onWater=inLake(player.x,player.y);
+ if(player.mode==='foot'&&onWater)player.mode='boat';
+ if(player.mode==='boat'&&!onWater)player.mode='foot';
+ const speed=player.mode==='cart'?430:player.mode==='boat'?300:(keys['shift']?330:215);
+ const m=Math.hypot(ax,ay)||1;
+ player.vx=ax/m*speed*(ax||ay?1:0);player.vy=ay/m*speed*(ax||ay?1:0);
+ let nx=clamp(player.x+player.vx*dt,40,WORLD.w-40),ny=clamp(player.y+player.vy*dt,40,WORLD.h-40);
+ if(player.mode!=='boat'&&inLake(nx,ny)&&dist(nx,ny,boat.x,boat.y)>70){/* shoreline blocks walking into deep water */}
+ else{player.x=nx;player.y=ny}
+ if(player.mode==='cart'){cart.x=player.x;cart.y=player.y;if(ax||ay)cart.a=Math.atan2(ay,ax)}
+ if(player.mode==='boat'){boat.x=player.x;boat.y=player.y;if(ax||ay)boat.a=Math.atan2(ay,ax)}
+ if(ax)player.dir=ax>0?1:-1;
+ if(ax||ay)player.walk+=dt*(player.mode==='foot'?11:4);
+ reveal(player.x,player.y,player.mode==='foot'?330:430);
+ // mount / dismount wind-cart
+ if(keys['f']&&!update.fHeld){update.fHeld=true;
+  if(player.mode==='cart'){player.mode='foot';say('You hop off the wind-cart.')}
+  else if(dist(player.x,player.y,cart.x,cart.y)<80){player.mode='cart';say('Wind-cart! Hold Shift is for feet — this sail does the work. F to hop off.')}
+ }else if(!keys['f'])update.fHeld=false;
+ // survey
+ surveying=null;
+ for(const l of LANDMARKS){if(!charted.has(l.name)&&dist(player.x,player.y,l.x,l.y)<130)surveying=l}
+ if(surveying&&(keys['e']||SHOT)){surveyP+=dt/2.2;
+  if(surveyP>=1){charted.add(surveying.name);reveal(surveying.x,surveying.y,620);surveyP=0;
+   say('✦ Charted '+surveying.name+' ('+charted.size+'/7) — fog burns off your map!');
+   if(charted.size===7)say('All 7 landmarks charted! Carry the map back to the Guild Tent ⛺');
+  }}else surveyP=Math.max(0,surveyP-dt*0.7);
+ if(charted.size===7&&!won&&dist(player.x,player.y,GUILD.x,GUILD.y)<120){won=true;say('🏆 The vale has a map again!')}
+ for(const n of npcs){n.t-=dt;if(n.t<0){n.t=rr(2,6);n.a=rr(0,6.28)}n.x+=Math.cos(n.a)*22*dt;n.y+=Math.sin(n.a)*22*dt;
+  n.x=clamp(n.x,VILLAGE.x-380,VILLAGE.x+380);n.y=clamp(n.y,VILLAGE.y-280,VILLAGE.y+280)}
+ cam.x+=(player.x-cam.x)*Math.min(1,dt*4);cam.y+=(player.y-cam.y)*Math.min(1,dt*4);
+}
+const sx=x=>x-cam.x+W/2,sy=y=>y-cam.y+H/2;
+function roundRect(x,y,w,h,r){ctx.beginPath();ctx.moveTo(x+r,y);ctx.arcTo(x+w,y,x+w,y+h,r);ctx.arcTo(x+w,y+h,x,y+h,r);ctx.arcTo(x,y+h,x,y,r);ctx.arcTo(x,y,x+w,y,r);ctx.closePath()}
+function label(text,x,y,size,col,align='center',bold=true){ctx.font=(bold?'700 ':'')+size+'px Georgia,serif';ctx.textAlign=align;
+ ctx.lineWidth=4;ctx.strokeStyle='rgba(10,16,24,.75)';ctx.strokeText(text,x,y);ctx.fillStyle=col;ctx.fillText(text,x,y)}
+function drawGround(){
+ const step=60,x0=Math.max(0,((cam.x-W/2)/step|0)*step),y0=Math.max(0,((cam.y-H/2)/step|0)*step);
+ for(let y=y0;y<cam.y+H/2+step&&y<WORLD.h;y+=step)for(let x=x0;x<cam.x+W/2+step&&x<WORLD.w;x+=step){
+  ctx.fillStyle=BIOME_COL[biome(x+60,y+60)];ctx.fillRect(sx(x),sy(y),step+1,step+1)}
+ // lake sheen + shore
+ ctx.beginPath();ctx.ellipse(sx(LAKE.x),sy(LAKE.y),LAKE.rx,LAKE.ry,0,0,6.29);
+ ctx.fillStyle='#256f8f';ctx.fill();ctx.lineWidth=10;ctx.strokeStyle='#e8d8a8';ctx.stroke();
+ ctx.strokeStyle='rgba(255,255,255,.35)';ctx.lineWidth=3;
+ for(let i=0;i<7;i++){ctx.beginPath();ctx.ellipse(sx(LAKE.x),sy(LAKE.y),LAKE.rx*(0.25+i*0.11),LAKE.ry*(0.25+i*0.11),0,0.4+i,2.4+i);ctx.stroke()}
+ // roads: guild -> each landmark (the route network)
+ ctx.strokeStyle='rgba(232,216,168,.55)';ctx.lineWidth=13;ctx.lineCap='round';
+ for(const l of LANDMARKS){ctx.beginPath();ctx.moveTo(sx(GUILD.x),sy(GUILD.y));
+  ctx.quadraticCurveTo(sx((GUILD.x+l.x)/2+((l.y-GUILD.y)%300-150)),sy((GUILD.y+l.y)/2),sx(l.x),sy(l.y));ctx.stroke()}
+}
+function drawTree(t){const x=sx(t.x),y=sy(t.y);if(x<-70||y<-90||x>W+70||y>H+70)return;const s=t.s;
+ ctx.fillStyle='rgba(0,0,0,.22)';ctx.beginPath();ctx.ellipse(x,y+16*s,20*s,7*s,0,0,6.29);ctx.fill();
+ ctx.fillStyle='#6b4a2b';ctx.fillRect(x-3*s,y,6*s,18*s);
+ if(t.pine){for(let i=0;i<3;i++){ctx.fillStyle=`hsl(${140+t.hue},42%,${22+i*6}%)`;ctx.beginPath();
+   ctx.moveTo(x,y-(52-i*15)*s);ctx.lineTo(x-(24-i*5)*s,y-(8-i*13)*s);ctx.lineTo(x+(24-i*5)*s,y-(8-i*13)*s);ctx.fill()}}
+ else{ctx.fillStyle=`hsl(${95+t.hue},48%,34%)`;ctx.beginPath();ctx.arc(x,y-26*s,25*s,0,6.29);ctx.fill();
+  ctx.fillStyle=`hsl(${85+t.hue},55%,42%)`;ctx.beginPath();ctx.arc(x-11*s,y-38*s,16*s,0,6.29);ctx.arc(x+13*s,y-40*s,15*s,0,6.29);ctx.fill()}}
+function drawHouse(hs){const x=sx(hs.x),y=sy(hs.y);if(x<-90||y<-90||x>W+90||y>H+90)return;const s=hs.s;
+ ctx.fillStyle='rgba(0,0,0,.25)';ctx.fillRect(x-34*s,y+16*s,72*s,10*s);
+ ctx.fillStyle='#e8dcc0';ctx.fillRect(x-32*s,y-16*s,64*s,36*s);
+ ctx.fillStyle=hs.roof;ctx.beginPath();ctx.moveTo(x-40*s,y-16*s);ctx.lineTo(x,y-46*s);ctx.lineTo(x+40*s,y-16*s);ctx.fill();
+ ctx.fillStyle='#5b4028';ctx.fillRect(x-7*s,y-2*s,14*s,22*s);
+ ctx.fillStyle='#ffd166';ctx.fillRect(x-24*s,y-8*s,11*s,11*s);ctx.fillRect(x+14*s,y-8*s,11*s,11*s)}
+function drawLandmark(l,t){const x=sx(l.x),y=sy(l.y);const done=charted.has(l.name);
+ // survey ring
+ ctx.beginPath();ctx.arc(x,y,86,0,6.29);ctx.strokeStyle=done?'rgba(255,209,102,.85)':'rgba(255,255,255,.5)';
+ ctx.lineWidth=3;ctx.setLineDash([10,8]);ctx.stroke();ctx.setLineDash([]);
+ ctx.fillStyle='rgba(0,0,0,.28)';ctx.beginPath();ctx.ellipse(x,y+34,52,14,0,0,6.29);ctx.fill();
+ ctx.save();ctx.translate(x,y);
+ if(l.kind==='tower'||l.kind==='lighthouse'){const tall=l.kind==='lighthouse'?150:118;
+  ctx.fillStyle=l.kind==='lighthouse'?'#e8e3d5':'#9a8f7d';ctx.beginPath();
+  ctx.moveTo(-24,34);ctx.lineTo(-15,-tall);ctx.lineTo(15,-tall);ctx.lineTo(24,34);ctx.fill();
+  if(l.kind==='lighthouse'){ctx.fillStyle='#c0392b';ctx.fillRect(-19,-tall+34,38,20);ctx.fillRect(-21,-tall+78,42,20)}
+  ctx.fillStyle='#ffd166';ctx.beginPath();ctx.arc(0,-tall-8,13+Math.sin(t*3)*2,0,6.29);ctx.fill();
+  ctx.fillStyle='rgba(255,209,102,.20)';ctx.beginPath();ctx.moveTo(0,-tall-8);
+  ctx.arc(0,-tall-8,190,t*0.5,t*0.5+0.55);ctx.fill()}
+ else if(l.kind==='mill'){ctx.fillStyle='#d9c9a3';ctx.beginPath();ctx.moveTo(-26,34);ctx.lineTo(-13,-88);ctx.lineTo(13,-88);ctx.lineTo(26,34);ctx.fill();
+  ctx.save();ctx.translate(0,-96);ctx.rotate(t*0.35);ctx.strokeStyle='#f4ead2';ctx.lineWidth=9;
+  for(let i=0;i<4;i++){ctx.rotate(Math.PI/2);ctx.beginPath();ctx.moveTo(0,0);ctx.lineTo(0,-72);ctx.stroke()}ctx.restore()}
+ else if(l.kind==='tree'){ctx.fillStyle='#5b4028';ctx.fillRect(-9,-70,18,104);
+  ctx.fillStyle='#2e6b46';ctx.beginPath();ctx.arc(0,-118,74,0,6.29);ctx.fill();
+  ctx.fillStyle='#3c8a5a';ctx.beginPath();ctx.arc(-44,-92,44,0,6.29);ctx.arc(46,-94,42,0,6.29);ctx.fill();
+  for(let i=0;i<14;i++){const a=i*2.4,rad=34+(i%4)*15;ctx.fillStyle=i%2?'#ffb703':'#ff7b54';
+   ctx.beginPath();ctx.arc(Math.cos(a)*rad,-112+Math.sin(a)*rad*0.8,7+Math.sin(t*4+i)*1.5,0,6.29);ctx.fill()}}
+ else if(l.kind==='ruins'){ctx.fillStyle='#b8ab90';for(let i=-2;i<=2;i++){const hgt=54+((i+3)%3)*26;
+   ctx.fillRect(i*30-9,34-hgt,18,hgt)}ctx.fillRect(-78,-52,156,14);
+  ctx.fillStyle='#8a7a5c';ctx.fillRect(-78,26,156,10)}
+ else if(l.kind==='bridge'){ctx.strokeStyle='#7a5a36';ctx.lineWidth=17;ctx.beginPath();
+  ctx.moveTo(-105,26);ctx.quadraticCurveTo(0,-52,105,26);ctx.stroke();
+  ctx.strokeStyle='#a87f4f';ctx.lineWidth=5;ctx.beginPath();ctx.moveTo(-105,10);ctx.quadraticCurveTo(0,-66,105,10);ctx.stroke();
+  ctx.fillStyle='#4e7a3a';for(let i=0;i<9;i++){ctx.beginPath();ctx.arc(-92+i*23,6-Math.sin(i/8*Math.PI)*44,13,0,6.29);ctx.fill()}}
+ else{ctx.font='64px serif';ctx.textAlign='center';ctx.fillText(l.icon,0,-6)}
+ ctx.restore();
+ label((done?'✦ ':'')+l.name,x,y-150,21,done?'#ffd166':'#ffffff');
+ label(l.en,x,y-126,14,'rgba(255,255,255,.85)','center',false);
+}
+function drawPlayer(t){const x=sx(player.x),y=sy(player.y);
+ if(player.mode==='boat'){ctx.save();ctx.translate(x,y);ctx.rotate(boat.a);
+  ctx.fillStyle='#8c5a2b';ctx.beginPath();ctx.moveTo(44,0);ctx.lineTo(-34,-17);ctx.lineTo(-44,0);ctx.lineTo(-34,17);ctx.fill();
+  ctx.fillStyle='#f4ead2';ctx.beginPath();ctx.moveTo(2,0);ctx.lineTo(-4,-52);ctx.lineTo(30,-4);ctx.fill();
+  ctx.strokeStyle='#5b4028';ctx.lineWidth=4;ctx.beginPath();ctx.moveTo(0,4);ctx.lineTo(0,-54);ctx.stroke();ctx.restore()}
+ if(player.mode==='cart'){ctx.save();ctx.translate(x,y);ctx.rotate(cart.a);
+  ctx.fillStyle='#7a4a24';roundRect(-34,-16,68,32,8);ctx.fill();
+  ctx.fillStyle='#f4ead2';ctx.beginPath();ctx.moveTo(-6,0);ctx.lineTo(-12,-58);ctx.lineTo(28,-6);ctx.fill();
+  ctx.fillStyle='#333';ctx.beginPath();ctx.arc(-20,19,10,0,6.29);ctx.arc(20,19,10,0,6.29);ctx.fill();ctx.restore()}
+ const bob=player.mode==='foot'?Math.abs(Math.sin(player.walk))*4:0;
+ ctx.fillStyle='rgba(0,0,0,.3)';ctx.beginPath();ctx.ellipse(x,y+17,17,6,0,0,6.29);ctx.fill();
+ ctx.fillStyle='#274156';ctx.beginPath();ctx.moveTo(x-13*player.dir,y+16-bob);ctx.lineTo(x,y-24-bob);ctx.lineTo(x+13*player.dir,y+16-bob);ctx.fill(); // cloak
+ ctx.fillStyle='#f2c79b';ctx.beginPath();ctx.arc(x,y-30-bob,10,0,6.29);ctx.fill(); // face
+ ctx.fillStyle='#c97b2d';ctx.beginPath();ctx.ellipse(x,y-38-bob,17,6,0,0,6.29);ctx.fill(); // hat brim
+ ctx.fillRect(x-9,y-52-bob,18,15);
+ // lantern glow
+ const g=ctx.createRadialGradient(x+18*player.dir,y-8-bob,2,x+18*player.dir,y-8-bob,95);
+ g.addColorStop(0,'rgba(255,196,86,.55)');g.addColorStop(1,'rgba(255,196,86,0)');
+ ctx.fillStyle=g;ctx.beginPath();ctx.arc(x+18*player.dir,y-8-bob,95,0,6.29);ctx.fill();
+ ctx.fillStyle='#ffd166';ctx.beginPath();ctx.arc(x+18*player.dir,y-8-bob,6+Math.sin(t*6)*1,0,6.29);ctx.fill();
+ label('YOU · cartographer',x,y-66-bob,13,'#ffe9b0');
+}
+function drawFog(t){
+ // soft fog banks over unexplored chart cells near camera
+ for(let gy=0;gy<GH;gy++)for(let gx=0;gx<GW;gx++){if(explored[gy*GW+gx])continue;
+  const x=sx(gx*CELL+45),y=sy(gy*CELL+45);if(x<-140||y<-140||x>W+140||y>H+140)continue;
+  const d=dist(gx*CELL+45,gy*CELL+45,player.x,player.y);
+  const a=clamp((d-260)/520,0,0.88);if(a<=0.02)continue;
+  ctx.fillStyle=`rgba(226,234,242,${a})`;ctx.beginPath();
+  ctx.ellipse(x+Math.sin(t*0.4+gx)*10,y,CELL*0.95,CELL*0.72,0,0,6.29);ctx.fill()}
+}
+function drawChart(mx,my,mw,mh,big){
+ ctx.fillStyle='#e9d9ae';roundRect(mx-8,my-8,mw+16,mh+16,12);ctx.fill();
+ ctx.strokeStyle='#8c6a35';ctx.lineWidth=3;roundRect(mx-8,my-8,mw+16,mh+16,12);ctx.stroke();
+ const px=x=>mx+x/WORLD.w*mw,py=y=>my+y/WORLD.h*mh;
+ for(let gy=0;gy<GH;gy++)for(let gx=0;gx<GW;gx++){const wx=gx*CELL+45,wy=gy*CELL+45;
+  ctx.fillStyle=explored[gy*GW+gx]?BIOME_COL[biome(wx,wy)]:'#cbbd93';
+  ctx.fillRect(px(gx*CELL),py(gy*CELL),mw/GW+1,mh/GH+1)}
+ ctx.strokeStyle='rgba(122,90,54,.8)';ctx.lineWidth=big?3:2;ctx.setLineDash([7,6]);
+ const tgt=routeTarget&&!charted.has(routeTarget.name)?routeTarget:nearestLandmark();
+ if(tgt){ctx.beginPath();ctx.moveTo(px(player.x),py(player.y));ctx.lineTo(px(tgt.x),py(tgt.y));ctx.stroke()}
+ ctx.setLineDash([]);
+ for(const l of LANDMARKS){ctx.font=(big?22:15)+'px serif';ctx.textAlign='center';
+  ctx.fillText(charted.has(l.name)?'✦':'?',px(l.x),py(l.y)+6);
+  if(big){ctx.font='700 16px Georgia,serif';ctx.fillStyle='#4a3520';ctx.fillText(l.name,px(l.x),py(l.y)+28)}}
+ ctx.font=(big?24:16)+'px serif';ctx.fillText('⛺',px(GUILD.x),py(GUILD.y)+7);
+ ctx.fillStyle='#c0392b';ctx.beginPath();ctx.arc(px(player.x),py(player.y),big?8:5,0,6.29);ctx.fill();
+ ctx.strokeStyle='#fff';ctx.lineWidth=2;ctx.stroke();
+ label('CHART OF THE VALE · '+exploredPct()+'% inked',mx+mw/2,my-18,big?22:14,'#f4ead2');
+}
+function drawHUD(t){
+ // quest panel
+ ctx.fillStyle='rgba(13,20,32,.78)';roundRect(16,16,392,132,14);ctx.fill();
+ ctx.strokeStyle='rgba(255,209,102,.6)';ctx.lineWidth=2;roundRect(16,16,392,132,14);ctx.stroke();
+ label('🗺️ KARTOGRAFER KABUT',34,48,23,'#ffd166','left');
+ const tgt=nearestLandmark();
+ label(charted.size===7?'Quest: deliver the map to the Guild Tent ⛺':
+   'Quest: survey 7 landmarks  ·  charted '+charted.size+'/7',34,78,16,'#ffffff','left',false);
+ label(tgt?('Next: '+tgt.icon+' '+tgt.name+' · '+Math.round(dist(player.x,player.y,tgt.x,tgt.y))+'m'):'The vale is fully charted ✦',34,104,15,'#bfe3ff','left',false);
+ label('WASD/click move · Shift sprint · E survey · F wind-cart · M big chart',34,128,13,'rgba(255,255,255,.75)','left',false);
+ // landmark pips
+ LANDMARKS.forEach((l,i)=>{ctx.font='20px serif';ctx.textAlign='center';
+  ctx.globalAlpha=charted.has(l.name)?1:0.35;ctx.fillText(l.icon,44+i*38,168);ctx.globalAlpha=1});
+ drawChart(W-308,44,276,200,false);
+ if(surveying){ctx.fillStyle='rgba(13,20,32,.8)';roundRect(W/2-190,H-118,380,64,14);ctx.fill();
+  label('Hold E — surveying '+surveying.name+'…',W/2,H-88,18,'#ffffff');
+  ctx.fillStyle='#333';roundRect(W/2-160,H-76,320,13,7);ctx.fill();
+  ctx.fillStyle='#ffd166';roundRect(W/2-160,H-76,320*surveyP,13,7);ctx.fill()}
+ else if(msgT>0){ctx.fillStyle='rgba(13,20,32,.8)';roundRect(W/2-330,H-104,660,52,14);ctx.fill();
+  label(msg,W/2,H-71,18,'#ffe9b0')}
+ if(mapOpen){ctx.fillStyle='rgba(8,12,20,.72)';ctx.fillRect(0,0,W,H);
+  drawChart(W/2-430,90,860,620,true);
+  label('Press M to close the chart',W/2,H-36,17,'#ffffff')}
+}
+function drawTitle(t){
+ ctx.fillStyle='rgba(8,14,24,.45)';ctx.fillRect(0,0,W,H);
+ label('KARTOGRAFER KABUT',W/2,H*0.30,76,'#ffd166');
+ label('Chart the Fogbound Vale',W/2,H*0.30+52,34,'#ffffff');
+ label('An open world swallowed by living fog. Cross it on foot, by wind-cart and by sail-skiff,',W/2,H*0.30+104,20,'#eaf4ff','center',false);
+ label('survey its 7 landmarks, and bring the finished map home.',W/2,H*0.30+132,20,'#eaf4ff','center',false);
+ ctx.fillStyle='rgba(255,209,102,.95)';roundRect(W/2-210,H*0.30+162,420,58,16);ctx.fill();
+ label('▶  WASD / click to start charting',W/2,H*0.30+200,23,'#3a2a10');
+}
+function drawWin(){
+ ctx.fillStyle='rgba(8,14,24,.55)';ctx.fillRect(0,0,W,H);
+ label('🏆 THE VALE HAS A MAP AGAIN!',W/2,H*0.34,58,'#ffd166');
+ label('All 7 landmarks charted · '+exploredPct()+'% of the vale inked · time '+Math.floor(elapsed/60)+'m '+String(Math.floor(elapsed%60)).padStart(2,'0')+'s',W/2,H*0.34+56,24,'#ffffff');
+ label('Menara Lonceng ✦ Jembatan Akar ✦ Danau Cermin ✦ Kincir Bisu ✦ Gerbang Sembilan ✦ Pohon Lentera ✦ Mercusuar',W/2,H*0.34+98,19,'#bfe3ff','center',false);
+ label('Keep exploring, or reload to chart it faster.',W/2,H*0.34+140,18,'rgba(255,255,255,.85)','center',false);
+}
+let last=performance.now(),titleShown=!SHOT;
+function frame(now){const dt=Math.min(0.05,(now-last)/1000);last=now;const t=now/1000;
+ if(!SHOT)update(dt);else{cam.x=player.x;cam.y=player.y}
+ if(!SHOT&&(keys['w']||keys['a']||keys['s']||keys['d']||clickMove))titleShown=false;
+ drawGround();
+ for(const f of flowers){const x=sx(f.x),y=sy(f.y);if(x<-10||y<-10||x>W+10||y>H+10)continue;
+  ctx.fillStyle=f.c;ctx.beginPath();ctx.arc(x,y,3,0,6.29);ctx.fill()}
+ for(const r of rocks){const x=sx(r.x),y=sy(r.y);if(x<-40||y<-40||x>W+40||y>H+40)continue;
+  ctx.fillStyle='#8d99a6';ctx.beginPath();ctx.ellipse(x,y,16*r.s,11*r.s,0,0,6.29);ctx.fill();
+  ctx.fillStyle='#aeb9c4';ctx.beginPath();ctx.ellipse(x-4*r.s,y-4*r.s,9*r.s,6*r.s,0,0,6.29);ctx.fill()}
+ // guild tent + village label
+ {const x=sx(GUILD.x),y=sy(GUILD.y);ctx.fillStyle='#e07a5f';ctx.beginPath();
+  ctx.moveTo(x-58,y+30);ctx.lineTo(x,y-58);ctx.lineTo(x+58,y+30);ctx.fill();
+  ctx.fillStyle='#8c3b24';ctx.beginPath();ctx.moveTo(x-16,y+30);ctx.lineTo(x,y-16);ctx.lineTo(x+16,y+30);ctx.fill();
+  ctx.font='30px serif';ctx.textAlign='center';ctx.fillText('⛺',x,y-66);
+  label('GUILD TENT · deliver the map here',x,y+58,16,'#ffe9b0')}
+ for(const hs of houses)drawHouse(hs);
+ label('Desa Kabut · Fog Village',sx(VILLAGE.x),sy(VILLAGE.y-330),20,'#ffffff');
+ for(const l of LANDMARKS)drawLandmark(l,t);
+ const sorted=[...trees].sort((a,b)=>a.y-b.y);for(const tr of sorted)drawTree(tr);
+ for(const n of npcs){const x=sx(n.x),y=sy(n.y);ctx.fillStyle=n.col;
+  ctx.beginPath();ctx.arc(x,y-16,9,0,6.29);ctx.fill();ctx.fillRect(x-8,y-8,16,24);
+  if(dist(player.x,player.y,n.x,n.y)<190)label('💬 '+n.line,x,y-42,14,'#ffffff')}
+ if(player.mode!=='cart'){const x=sx(cart.x),y=sy(cart.y);ctx.save();ctx.translate(x,y);ctx.rotate(cart.a);
+  ctx.fillStyle='#7a4a24';roundRect(-34,-16,68,32,8);ctx.fill();
+  ctx.fillStyle='#f4ead2';ctx.beginPath();ctx.moveTo(-6,0);ctx.lineTo(-12,-58);ctx.lineTo(28,-6);ctx.fill();ctx.restore();
+  label('wind-cart · F to ride',x,y+44,14,'#ffe9b0')}
+ drawPlayer(t);
+ drawFog(t);
+ for(const f of fireflies){const x=sx(f.x+Math.sin(t+f.p)*26),y=sy(f.y+Math.cos(t*0.8+f.p)*18);
+  if(x<0||y<0||x>W||y>H)continue;ctx.fillStyle='rgba(255,230,150,'+(0.35+0.35*Math.sin(t*3+f.p))+')';
+  ctx.beginPath();ctx.arc(x,y,2.6,0,6.29);ctx.fill()}
+ drawHUD(t);
+ if(titleShown)drawTitle(t);
+ if(won)drawWin();
+ requestAnimationFrame(frame);
+}
+// staged scenes for the entry screenshots (real renders of this code)
+if(SHOT==='1'){player.x=VILLAGE.x-60;player.y=VILLAGE.y+40;reveal(player.x,player.y,760);titleShown=true;say('Survey 7 landmarks, burn the fog off your chart.')}
+if(SHOT==='2'){player.x=LAKE.x-260;player.y=LAKE.y+60;player.mode='boat';boat.x=player.x;boat.y=player.y;boat.a=-0.5;
+ ['Menara Lonceng Retak','Jembatan Akar Tua','Danau Cermin Hitam','Pohon Lentera Raksasa'].forEach(n=>charted.add(n));
+ reveal(GUILD.x,GUILD.y,900);reveal(620,520,700);reveal(1400,820,700);reveal(player.x,player.y,820);reveal(1750,1950,650);
+ routeTarget=LANDMARKS[6];say('Sailing the Black Mirror Lake — 4/7 charted, route inked to the lighthouse.')}
+if(SHOT==='3'){player.x=1750;player.y=1500;LANDMARKS.slice(0,5).forEach(l=>{charted.add(l.name);reveal(l.x,l.y,760)});
+ reveal(GUILD.x,GUILD.y,1000);reveal(player.x,player.y,700);mapOpen=true;routeTarget=LANDMARKS[5]}
+if(SHOT==='4'){player.x=GUILD.x+70;player.y=GUILD.y+80;LANDMARKS.forEach(l=>{charted.add(l.name);reveal(l.x,l.y,900)});
+ reveal(GUILD.x,GUILD.y,1100);won=true;elapsed=754}
+reveal(player.x,player.y,420);
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
